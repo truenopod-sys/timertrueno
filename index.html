@@ -3,16 +3,19 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <link rel="icon" type="image/png" href="logo-trueno.jpeg">
+  <link rel="icon" type="image/png" href="logo-trueno.png">
+  <link rel="manifest" href="./manifest.json">
+  <meta name="theme-color" content="#0b0d10">
   <title>Trueno Stage Timer</title>
   <style>
-    :root { --bg:#0b0d10; --panel:#14181f; --line:#28303d; --fg:#f3f4f6; --muted:#9ca3af; --acc:#facc15; --warn:#eab308; --over:#ef4444; --clock-vw:13vw; }
+    :root { --bg:#0b0d10; --panel:#14181f; --line:#28303d; --fg:#f3f4f6; --muted:#9ca3af; --acc:#facc15; --warn:#eab308; --over:#ef4444; --stage-clock-vw:13vw; }
     * { box-sizing:border-box; font-family:system-ui,-apple-system,sans-serif; }
     body { margin:0; background:var(--bg); color:var(--fg); min-height:100vh; }
-    .app { display:grid; grid-template-columns:1.35fr .9fr; min-height:100vh; }
+    .app { position:relative; z-index:1; display:grid; grid-template-columns:1.35fr .9fr; min-height:100vh; }
     @media (max-width:860px){ .app{ grid-template-columns:1fr; } }
     .stage-panel { display:flex; flex-direction:column; justify-content:space-between; padding:24px; border-right:1px solid var(--line); }
     .stage-top { display:flex; align-items:center; justify-content:space-between; gap:20px; flex-wrap:wrap; }
+    .stage-meta { display:flex; flex-direction:column; align-items:flex-end; gap:4px; }
     .brand-badge {
       display:inline-flex;
       align-items:center;
@@ -32,45 +35,130 @@
       object-fit:contain;
     }
     .cue-title { font-size:1.15rem; color:var(--muted); text-transform:uppercase; letter-spacing:.08em; }
-    .clock { font-size:clamp(3.5rem,var(--clock-vw),18rem); font-weight:900; font-variant-numeric:tabular-nums; line-height:1; margin:12px 0; }
+    .wall-clock { font-size:1rem; font-weight:700; color:var(--acc); font-variant-numeric:tabular-nums; letter-spacing:.06em; }
+    .room-pill { font-size:.82rem; color:var(--muted); }
+    .room-pill strong { color:var(--acc); }
+    .clock { font-size:clamp(3.2rem,5.5vw,5.5rem); font-weight:900; font-variant-numeric:tabular-nums; line-height:1; margin:12px 0; }
     .ok { color:var(--fg); } .warn { color:var(--warn); } .over { color:var(--over); animation:pulse 1s infinite; }
     @keyframes pulse { 50%{ opacity:.45; } }
     .msg-banner { min-height:48px; padding:10px 16px; border-radius:10px; background:#1c222d; border:1px solid var(--line); font-size:1.3rem; font-weight:700; color:var(--acc); display:flex; align-items:center; }
     .bar { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; align-items:center; }
-    button,input { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:.95rem; }
+    button,input,select { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:.95rem; }
     input[type="range"] { padding:0; accent-color:var(--acc); cursor:pointer; }
-    button { cursor:pointer; font-weight:600; }
+    button,select { cursor:pointer; font-weight:600; }
     button:disabled { opacity:.45; cursor:not-allowed; }
     button.primary { background:var(--acc); color:#111; border-color:var(--acc); }
     button.danger { border-color:#7f1d1d; color:#fca5a5; }
     button.unlock-alert { background:#ef4444; color:#fff; border-color:#ef4444; }
+    button.muted-active { border-color:var(--warn); color:var(--acc); }
     .side { padding:20px; display:flex; flex-direction:column; gap:14px; }
     .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
-    .cues { display:flex; flex-direction:column; gap:8px; max-height:52vh; overflow:auto; }
-    .cue { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 12px; border-radius:8px; background:var(--panel); border:1px solid var(--line); }
+    .room-box { display:flex; flex-direction:column; gap:8px; padding:12px; border-radius:10px; background:var(--panel); border:1px solid var(--line); }
+    .cues { display:flex; flex-direction:column; gap:8px; max-height:44vh; overflow:auto; }
+    .cue { display:flex; flex-direction:column; gap:8px; padding:10px 12px; border-radius:8px; background:var(--panel); border:1px solid var(--line); }
     .cue.active { border-color:var(--acc); box-shadow:inset 3px 0 0 var(--acc); }
+    .cue-main { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+    .cue-edit { display:flex; flex-wrap:wrap; gap:6px; align-items:center; padding-top:6px; border-top:1px solid var(--line); }
+    .cue-edit input { padding:7px 9px; font-size:.88rem; }
+    .cue-edit button { padding:7px 10px; font-size:.85rem; }
     .muted { color:var(--muted); font-size:.85rem; }
     .check { display:inline-flex; align-items:center; gap:6px; font-size:.85rem; color:var(--muted); cursor:pointer; }
+
+    /* Marca de agua fija en cualquier ventana */
+    .watermark-layer {
+      position:fixed;
+      inset:0;
+      z-index:40;
+      pointer-events:none;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      overflow:hidden;
+      user-select:none;
+    }
+    .watermark-layer img {
+      width:min(54vw,520px);
+      height:auto;
+      opacity:.08;
+      transform:rotate(-16deg);
+      filter:grayscale(25%) contrast(1.05);
+    }
+
+    /* Créditos fijos en esquina inferior derecha */
+    .credits-badge {
+      position:fixed;
+      right:14px;
+      bottom:12px;
+      z-index:50;
+      pointer-events:none;
+      user-select:none;
+      text-align:right;
+      line-height:1.3;
+      padding:7px 11px;
+      border-radius:8px;
+      background:rgba(11,13,16,.72);
+      border:1px solid rgba(250,204,21,.22);
+      color:var(--muted);
+      font-size:.72rem;
+      letter-spacing:.02em;
+    }
+    .credits-badge strong { color:var(--fg); font-weight:700; }
+    .credits-badge .acc { color:var(--acc); font-weight:600; }
+
+    body.viewer-mode .ctrl-only,
+    body.viewer-mode .side { display:none !important; }
+    body.viewer-mode .app { grid-template-columns:1fr; }
+    body.viewer-mode .stage-panel { border:0; justify-content:space-between; align-items:center; text-align:center; width:100%; padding:36px; }
+    body.viewer-mode .stage-top { width:100%; flex-direction:column; justify-content:center; align-items:center; gap:18px; }
+    body.viewer-mode .stage-meta { align-items:center; }
+    body.viewer-mode .msg-banner { justify-content:center; width:min(92vw,1100px); }
+
     body.stage-only .side, body.stage-only .ctrl-only { display:none !important; }
     body.stage-only .app { grid-template-columns:1fr; }
     body.stage-only .stage-panel { border:0; justify-content:space-between; align-items:center; text-align:center; width:100%; padding:36px; }
     body.stage-only .stage-top { width:100%; flex-direction:column; justify-content:center; align-items:center; gap:18px; }
+    body.stage-only .stage-meta { align-items:center; }
     body.stage-only .brand-badge { padding:14px 26px; border-radius:16px; }
     body.stage-only .brand-badge img { height:96px; max-width:500px; }
     body.stage-only .cue-title { font-size:1.6rem; }
+    body.stage-only .wall-clock { font-size:1.35rem; }
+    body.stage-only .clock { font-size:clamp(4rem,var(--stage-clock-vw),22rem); }
     body.stage-only .msg-banner { justify-content:center; width:min(92vw,1100px); }
-    body.blackout .clock, body.blackout .cue-title, body.blackout .msg-banner, body.blackout .brand-badge { opacity:0; }
-    body.blackout { background:#000; }
+    body.stage-only .watermark-layer img { width:min(48vw,460px); opacity:.06; }
+    body.stage-only .credits-badge { opacity:.75; font-size:.78rem; }
+
+    body.stage-only.blackout .clock,
+    body.stage-only.blackout .cue-title,
+    body.stage-only.blackout .wall-clock,
+    body.stage-only.blackout .msg-banner,
+    body.stage-only.blackout .brand-badge { opacity:0; }
+    body.stage-only.blackout { background:#000; }
+    body.stage-only.blackout .watermark-layer img { opacity:.03; }
+    body.stage-only.blackout .credits-badge { opacity:.28; background:rgba(0,0,0,.45); border-color:rgba(255,255,255,.08); }
   </style>
 </head>
 <body>
+  <div class="watermark-layer" aria-hidden="true">
+    <img id="watermarkLogo" src="./solo trueno.png" alt="" />
+  </div>
+
+  <div class="credits-badge" aria-label="Créditos del creador">
+    <div>Creado por <strong>Daniel Mesa Cano</strong></div>
+    <div class="acc">@truenoproject · IG · YT · FB</div>
+    <div>WA 3007596615 · Medellín, Colombia</div>
+  </div>
+
   <div class="app">
     <section class="stage-panel">
       <div class="stage-top">
         <div id="brandWrap" class="brand-badge hidden" title="Trueno Project">
           <img id="brandLogo" src="./logo-trueno.jpeg" alt="Trueno Project" />
         </div>
-        <div id="cueLabel" class="cue-title">Sin bloque</div>
+        <div class="stage-meta">
+          <div id="cueLabel" class="cue-title">Sin bloque</div>
+          <div id="wallClock" class="wall-clock">HORA 00:00:00</div>
+          <div id="roomStatus" class="room-pill">Modo: <strong>Local (Offline)</strong></div>
+        </div>
       </div>
 
       <div>
@@ -84,7 +172,7 @@
           <button id="playBtn" type="button" class="primary">Iniciar (Space)</button>
           <button id="prevBtn" type="button">Cue anterior (P)</button>
           <button id="nextBtn" type="button">Siguiente cue (N)</button>
-          <button id="resetBtn" type="button">Reiniciar</button>
+          <button id="resetBtn" type="button">Reiniciar (R)</button>
           <button id="p10" type="button">+10s</button>
           <button id="m10" type="button">-10s</button>
           <button id="boBtn" type="button">Blackout (B)</button>
@@ -103,6 +191,19 @@
           </label>
         </div>
         <div class="bar">
+          <button id="muteBtn" type="button">Alarma: ON</button>
+          <label class="muted" for="alarmVol">Volumen:</label>
+          <input id="alarmVol" type="range" min="0" max="100" step="1" value="80" style="width:110px" />
+          <span id="alarmVolVal" class="muted">80%</span>
+          <button id="testAlarmBtn" type="button">Probar alarma (4x)</button>
+          <button id="stopAlarmBtn" type="button" class="danger">Detener alarma</button>
+          <label style="cursor:pointer;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel)" class="muted" title="Sube un MP3, WAV u OGG corto para usar como alarma">
+            Cargar alarma <input id="alarmFile" type="file" accept="audio/*" hidden />
+          </label>
+          <button id="clearAlarmBtn" type="button" title="Vuelve al tono sintético por defecto">Restaurar alarma</button>
+          <span id="alarmSourceLabel" class="muted">Tono: Integrado</span>
+        </div>
+        <div class="bar">
           <input id="msgInput" placeholder="Mensaje al escenario (ej. 2 min, cierre...)" style="flex:1;min-width:200px" />
           <button id="sendMsg" type="button">Enviar</button>
           <button id="clearMsg" type="button">Limpiar</button>
@@ -112,6 +213,18 @@
     </section>
 
     <aside class="side">
+      <div class="room-box">
+        <div class="row">
+          <input id="roomInput" placeholder="Código de sala (ej. ALTAVOZ01)" maxlength="32" style="flex:1;min-width:150px" />
+          <button id="joinRoomBtn" type="button" class="primary">Conectar sala</button>
+          <button id="leaveRoomBtn" type="button">Salir</button>
+        </div>
+        <div class="row">
+          <button id="copyViewerBtn" type="button">Copiar enlace equipo (solo lectura)</button>
+          <span id="roomCopyHint" class="muted">Sin sala activa</span>
+        </div>
+      </div>
+
       <div class="row">
         <input id="newTitle" placeholder="Nombre del bloque / acto" style="flex:1;min-width:140px" />
         <input id="newMin" type="number" min="1" max="240" value="10" style="width:76px" title="Minutos" />
@@ -119,9 +232,14 @@
         <button id="addCue" type="button" class="primary">+ Cue</button>
       </div>
       <div class="row">
-        <label class="muted" for="clockScale">Tamaño reloj:</label>
-        <input id="clockScale" type="range" min="6" max="22" step="1" value="13" style="flex:1;min-width:120px" />
+        <label class="muted" for="clockScale">Tamaño reloj tarima:</label>
+        <input id="clockScale" type="range" min="6" max="26" step="1" value="13" style="flex:1;min-width:110px" />
         <span id="clockScaleVal" class="muted">13vw</span>
+        <label class="muted" for="hourFormat">Hora:</label>
+        <select id="hourFormat" title="Formato de hora del sistema">
+          <option value="24">24h</option>
+          <option value="12">12h</option>
+        </select>
       </div>
       <div id="cueList" class="cues"></div>
       <div class="row">
@@ -129,30 +247,67 @@
           Cargar logo tarima <input id="logoFile" type="file" accept="image/*" hidden />
         </label>
         <button id="clearLogo" type="button" title="Quita el logo solo de la ventana Abrir pantalla tarima">Restaurar logo tarima</button>
-        <button id="exportJson" type="button">Exportar JSON</button>
-        <label style="cursor:pointer;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel)" class="muted">
-          Importar JSON <input id="importFile" type="file" accept="application/json" hidden />
-        </label>
         <button id="resetStorage" type="button" class="danger">Reset datos</button>
       </div>
-      <div class="muted">Atajos: Espacio = play/pausa · P = anterior · N = siguiente · B = blackout · L = bloquear</div>
+      <div class="muted">Atajos: Espacio = play/pausa · P = anterior · N = siguiente · R = reiniciar · ↑/↓ (corriendo) = ±1s · B = blackout tarima · L = bloquear</div>
     </aside>
   </div>
 
-  <script>
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+    import { getDatabase, ref, set, onValue, off } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js";
+
     (function () {
       const DEFAULT_LOGO_FILE = "./logo-trueno.jpeg";
+      const WATERMARK_FILE = "./solo trueno.png";
       const STEP_SECONDS = 10;
+      const ALARM_REPEAT_COUNT = 4;
+      const MAX_CUSTOM_ALARM_BYTES = 2 * 1024 * 1024;
 
-      const KEY = "trueno_stage_timer_pro_v8";
+      const KEY = "trueno_stage_timer_pro_v16";
       const STAGE_LOGO_KEY = "trueno_stage_timer_stage_logo_v1";
+      const ALARM_AUDIO_KEY = "trueno_stage_timer_custom_alarm_v1";
+      const ALARM_NAME_KEY = "trueno_stage_timer_custom_alarm_name_v1";
+
+      const firebaseConfig = {
+        apiKey: "AIzaSyCGEJM-8hGue-Xaez9a8rdOQnTeVpmqxPs",
+        authDomain: "timer-trueno.firebaseapp.com",
+        databaseURL: "https://timer-trueno-default-rtdb.firebaseio.com",
+        projectId: "timer-trueno",
+        storageBucket: "timer-trueno.firebasestorage.app",
+        messagingSenderId: "231688825863",
+        appId: "1:231688825863:web:b8e653102e3a709c56cea2",
+        measurementId: "G-WXWJP425X3"
+      };
+
+      let db = null;
+      try {
+        const app = initializeApp(firebaseConfig);
+        db = getDatabase(app);
+      } catch (err) {}
+
       let ch = null;
       try {
         if ("BroadcastChannel" in window) ch = new BroadcastChannel("trueno_timer_sync");
       } catch (err) {}
 
-      const isStageView = new URLSearchParams(location.search).get("view") === "stage";
+      const params = new URLSearchParams(location.search);
+      const isStageView = params.get("view") === "stage";
+      const isViewerRole = params.get("role") === "viewer";
+      let activeRoom = sanitizeRoom(params.get("sala") || "");
+      let roomRef = null;
+      let roomListener = null;
+      let applyingRemote = false;
+
       if (isStageView) document.body.classList.add("stage-only");
+      if (isViewerRole) document.body.classList.add("viewer-mode");
+
+      function sanitizeRoom(val) {
+        return String(val || "")
+          .toUpperCase()
+          .replace(/[^A-Z0-9_-]/g, "")
+          .slice(0, 32);
+      }
 
       const defaultCues = [
         { id: "1", title: "Apertura / Presentación", sec: 300, warn: 60 },
@@ -169,8 +324,18 @@
         message: "Listo para tarima",
         blackout: false,
         locked: false,
-        clockScale: 13
+        clockScale: 13,
+        hourFormat: "24",
+        alarmMuted: false,
+        alarmVolume: 0.8
       };
+
+      let editingCueId = null;
+      let alarmTriggeredForCue = false;
+      let audioCtx = null;
+      let alarmTimers = [];
+      let activeOscillators = [];
+      let customAudioEl = null;
 
       try {
         const saved = JSON.parse(localStorage.getItem(KEY) || "null");
@@ -180,13 +345,106 @@
           s.remaining = typeof saved.remaining === "number" ? saved.remaining : s.cues[s.idx].sec;
           s.message = typeof saved.message === "string" ? saved.message : "Listo para tarima";
           s.blackout = Boolean(saved.blackout);
-          if (typeof saved.clockScale === "number") {
-            s.clockScale = Math.min(22, Math.max(6, saved.clockScale));
-          }
+          if (typeof saved.clockScale === "number") s.clockScale = Math.min(26, Math.max(6, saved.clockScale));
+          if (saved.hourFormat === "12" || saved.hourFormat === "24") s.hourFormat = saved.hourFormat;
+          if (typeof saved.alarmMuted === "boolean") s.alarmMuted = saved.alarmMuted;
+          if (typeof saved.alarmVolume === "number") s.alarmVolume = Math.min(1, Math.max(0, saved.alarmVolume));
         }
       } catch (err) {}
 
       function $(id) { return document.getElementById(id); }
+
+      function getCustomAlarm() {
+        try {
+          return {
+            dataUrl: localStorage.getItem(ALARM_AUDIO_KEY),
+            name: localStorage.getItem(ALARM_NAME_KEY) || "Audio propio"
+          };
+        } catch (err) {
+          return { dataUrl: null, name: "Audio propio" };
+        }
+      }
+
+      function stopAlarm() {
+        alarmTimers.forEach(function (id) { clearTimeout(id); });
+        alarmTimers = [];
+        activeOscillators.forEach(function (osc) {
+          try { osc.stop(); osc.disconnect(); } catch (err) {}
+        });
+        activeOscillators = [];
+        if (customAudioEl) {
+          try {
+            customAudioEl.pause();
+            customAudioEl.currentTime = 0;
+          } catch (err) {}
+        }
+      }
+
+      function ensureAudio() {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return null;
+        if (!audioCtx) audioCtx = new Ctx();
+        if (audioCtx.state === "suspended") audioCtx.resume().catch(function () {});
+        return audioCtx;
+      }
+
+      function playSynthBurst(gainLevel) {
+        const ctx = ensureAudio();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const notes = [880, 1174.66, 880];
+        notes.forEach(function (freq, idx) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const start = now + idx * 0.22;
+          const dur = 0.19;
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(freq, start);
+          gain.gain.setValueAtTime(0.0001, start);
+          gain.gain.exponentialRampToValueAtTime(gainLevel * 0.35, start + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(start);
+          osc.stop(start + dur + 0.02);
+          activeOscillators.push(osc);
+          osc.onended = function () {
+            activeOscillators = activeOscillators.filter(function (item) { return item !== osc; });
+          };
+        });
+      }
+
+      function playCustomBurst(dataUrl, gainLevel) {
+        if (!customAudioEl) customAudioEl = new Audio();
+        customAudioEl.src = dataUrl;
+        customAudioEl.volume = Math.max(0, Math.min(1, gainLevel));
+        customAudioEl.currentTime = 0;
+        customAudioEl.play().catch(function () {
+          playSynthBurst(gainLevel);
+        });
+      }
+
+      function playFinishAlarm(forceTest) {
+        if (!forceTest && s.alarmMuted) return;
+        const gainLevel = Math.max(0, Math.min(1, Number(s.alarmVolume) || 0));
+        if (gainLevel <= 0) return;
+
+        stopAlarm();
+        const custom = getCustomAlarm();
+        const burstIntervalMs = 1350;
+
+        for (let rep = 0; rep < ALARM_REPEAT_COUNT; rep++) {
+          const timerId = setTimeout(function () {
+            if (!forceTest && s.alarmMuted) return;
+            if (custom.dataUrl) {
+              playCustomBurst(custom.dataUrl, gainLevel);
+            } else {
+              playSynthBurst(gainLevel);
+            }
+          }, rep * burstIntervalMs);
+          alarmTimers.push(timerId);
+        }
+      }
 
       function fmt(n) {
         const sign = n < 0 ? "-" : "";
@@ -194,10 +452,140 @@
         return sign + String(Math.floor(a / 60)).padStart(2, "0") + ":" + String(a % 60).padStart(2, "0");
       }
 
+      function updateWallClock() {
+        const el = $("wallClock");
+        if (!el) return;
+        const now = new Date();
+        el.textContent = "HORA " + now.toLocaleTimeString("es-CO", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: s.hourFormat === "12"
+        });
+      }
+
+      function updateRoomUI() {
+        const statusEl = $("roomStatus");
+        const inputEl = $("roomInput");
+        const hintEl = $("roomCopyHint");
+        if (inputEl && document.activeElement !== inputEl) inputEl.value = activeRoom;
+        if (statusEl) {
+          if (activeRoom) {
+            statusEl.innerHTML = "Sala: <strong>" + activeRoom + "</strong>" + (isViewerRole ? " · Solo lectura" : " · En vivo");
+          } else {
+            statusEl.innerHTML = "Modo: <strong>Local (Offline)</strong>";
+          }
+        }
+        if (hintEl) {
+          hintEl.textContent = activeRoom ? ("Enlace listo: ?sala=" + activeRoom) : "Sin sala activa";
+        }
+      }
+
+      function buildRoomSnapshot() {
+        return {
+          cues: s.cues,
+          idx: s.idx,
+          remaining: s.remaining,
+          running: s.running,
+          message: s.message,
+          blackout: s.blackout,
+          clockScale: s.clockScale,
+          hourFormat: s.hourFormat,
+          updatedAt: Date.now()
+        };
+      }
+
+      function publishRoomState() {
+        if (!activeRoom || !roomRef || isViewerRole || applyingRemote) return;
+        set(roomRef, buildRoomSnapshot()).catch(function () {});
+      }
+
+      function detachRoom() {
+        if (roomRef && roomListener) {
+          try { off(roomRef, "value", roomListener); } catch (err) {}
+        }
+        roomRef = null;
+        roomListener = null;
+      }
+
+      function attachRoom(roomId) {
+        detachRoom();
+        activeRoom = sanitizeRoom(roomId);
+        updateRoomUI();
+        if (!activeRoom || !db) return;
+
+        roomRef = ref(db, "rooms/" + activeRoom + "/state");
+        roomListener = function (snap) {
+          const d = snap.val();
+          if (!d) return;
+          applyingRemote = true;
+          if (Array.isArray(d.cues) && d.cues.length) s.cues = d.cues;
+          if (typeof d.idx === "number") s.idx = Math.min(Math.max(0, d.idx), s.cues.length - 1);
+          const baseRemaining = typeof d.remaining === "number" ? d.remaining : (s.cues[s.idx] ? s.cues[s.idx].sec : 0);
+          const wasRunning = s.running;
+          s.running = Boolean(d.running);
+          if (s.running && typeof d.updatedAt === "number") {
+            const elapsed = Math.max(0, (Date.now() - d.updatedAt) / 1000);
+            s.remaining = baseRemaining - elapsed;
+            s.lastTick = Date.now();
+          } else {
+            s.remaining = baseRemaining;
+            s.lastTick = null;
+          }
+          if (typeof d.message === "string") s.message = d.message;
+          if (typeof d.blackout === "boolean") s.blackout = d.blackout;
+          if (typeof d.clockScale === "number") s.clockScale = Math.min(26, Math.max(6, d.clockScale));
+          if (d.hourFormat === "12" || d.hourFormat === "24") s.hourFormat = d.hourFormat;
+          if (!wasRunning && s.remaining > 0) alarmTriggeredForCue = false;
+          saveState();
+          render();
+          applyingRemote = false;
+        };
+        onValue(roomRef, roomListener);
+      }
+
+      function setUrlRoom(roomId) {
+        const url = new URL(location.href);
+        if (roomId) url.searchParams.set("sala", roomId);
+        else url.searchParams.delete("sala");
+        history.replaceState(null, "", url.toString());
+      }
+
       function applyClockScale() {
-        document.documentElement.style.setProperty("--clock-vw", s.clockScale + "vw");
+        document.documentElement.style.setProperty("--stage-clock-vw", s.clockScale + "vw");
         if ($("clockScale")) $("clockScale").value = String(s.clockScale);
         if ($("clockScaleVal")) $("clockScaleVal").textContent = s.clockScale + "vw";
+      }
+
+      function applyHourFormat() {
+        if ($("hourFormat")) $("hourFormat").value = s.hourFormat;
+        updateWallClock();
+      }
+
+      function applyAlarmUI() {
+        const pct = Math.round((Number(s.alarmVolume) || 0) * 100);
+        if ($("alarmVol")) $("alarmVol").value = String(pct);
+        if ($("alarmVolVal")) $("alarmVolVal").textContent = pct + "%";
+        if ($("muteBtn")) {
+          $("muteBtn").textContent = s.alarmMuted ? "Alarma: MUTE" : "Alarma: ON";
+          $("muteBtn").classList.toggle("muted-active", Boolean(s.alarmMuted));
+        }
+        if (customAudioEl) {
+          customAudioEl.volume = Math.max(0, Math.min(1, Number(s.alarmVolume) || 0));
+        }
+        const custom = getCustomAlarm();
+        if ($("alarmSourceLabel")) {
+          $("alarmSourceLabel").textContent = custom.dataUrl
+            ? ("Tono: " + custom.name)
+            : "Tono: Integrado";
+        }
+      }
+
+      function applyWatermark() {
+        const wm = $("watermarkLogo");
+        if (!wm) return;
+        wm.onerror = function () { wm.style.display = "none"; };
+        wm.src = WATERMARK_FILE;
       }
 
       function applyLogo() {
@@ -238,7 +626,10 @@
             message: s.message,
             blackout: s.blackout,
             locked: false,
-            clockScale: s.clockScale
+            clockScale: s.clockScale,
+            hourFormat: s.hourFormat,
+            alarmMuted: s.alarmMuted,
+            alarmVolume: s.alarmVolume
           }));
         } catch (err) {}
       }
@@ -259,24 +650,34 @@
             running: s.running,
             message: s.message,
             blackout: s.blackout,
-            clockScale: s.clockScale
+            clockScale: s.clockScale,
+            hourFormat: s.hourFormat,
+            alarmMuted: s.alarmMuted,
+            alarmVolume: s.alarmVolume
           });
+          publishRoomState();
         }
         render();
       }
 
       function loadCue(i) {
-        if (!s.cues.length) return;
+        if (!s.cues.length || isViewerRole) return;
         s.idx = Math.max(0, Math.min(i, s.cues.length - 1));
         s.remaining = Number(s.cues[s.idx].sec) || 300;
         s.running = false;
+        alarmTriggeredForCue = false;
+        stopAlarm();
         sync(true);
       }
 
       function adjustActiveCue(deltaSeconds) {
-        if (s.locked) return;
+        if (s.locked || isViewerRole) return;
         if (!Number.isFinite(deltaSeconds) || deltaSeconds === 0) return;
         s.remaining += deltaSeconds;
+        if (s.remaining > 0) {
+          alarmTriggeredForCue = false;
+          stopAlarm();
+        }
         if ($("adjPersistCue") && $("adjPersistCue").checked && s.cues[s.idx]) {
           s.cues[s.idx].sec = Math.max(10, (Number(s.cues[s.idx].sec) || 0) + deltaSeconds);
         }
@@ -291,6 +692,9 @@
 
       function render() {
         applyClockScale();
+        applyHourFormat();
+        applyAlarmUI();
+        updateRoomUI();
         const cue = s.cues[s.idx];
         $("cueLabel").textContent = cue ? ((s.idx + 1) + "/" + s.cues.length + " · " + cue.title) : "Sin bloque";
         $("clock").textContent = fmt(s.remaining);
@@ -300,40 +704,139 @@
         $("playBtn").textContent = s.running ? "Pausar (Space)" : "Iniciar (Space)";
         $("prevBtn").disabled = s.idx <= 0;
         $("nextBtn").disabled = s.idx >= s.cues.length - 1;
+        $("boBtn").textContent = s.blackout ? "Blackout tarima: ON (B)" : "Blackout (B)";
+        $("boBtn").classList.toggle("muted-active", Boolean(s.blackout));
         $("lockBtn").textContent = s.locked ? "Desbloquear (L)" : "Bloquear (L)";
         $("lockBtn").classList.toggle("unlock-alert", s.locked);
         document.body.classList.toggle("blackout", Boolean(s.blackout));
 
         const list = $("cueList");
+        if (!list) return;
         list.innerHTML = "";
         s.cues.forEach(function (c, i) {
           const el = document.createElement("div");
           el.className = "cue" + (i === s.idx ? " active" : "");
+
+          const main = document.createElement("div");
+          main.className = "cue-main";
+
           const left = document.createElement("div");
           left.innerHTML = "<strong>" + c.title + "</strong><div class='muted'>" + Math.round((c.sec || 0) / 60) + " min · aviso " + (c.warn || 60) + "s</div>";
+
           const right = document.createElement("div");
           right.className = "row";
+
           const go = document.createElement("button");
           go.type = "button";
           go.textContent = "Cargar";
           go.onclick = function () { if (!s.locked) loadCue(i); };
+
+          const edit = document.createElement("button");
+          edit.type = "button";
+          edit.textContent = editingCueId === c.id ? "Cerrar" : "Editar";
+          edit.onclick = function () {
+            if (s.locked) return;
+            editingCueId = editingCueId === c.id ? null : c.id;
+            render();
+          };
+
           const del = document.createElement("button");
           del.type = "button";
           del.className = "danger";
           del.textContent = "×";
           del.onclick = function () {
             if (s.locked) return;
+            if (editingCueId === c.id) editingCueId = null;
             s.cues.splice(i, 1);
             if (s.idx >= s.cues.length) s.idx = Math.max(0, s.cues.length - 1);
             s.remaining = s.cues[s.idx] ? s.cues[s.idx].sec : 0;
             s.running = false;
+            alarmTriggeredForCue = false;
+            stopAlarm();
             sync(true);
           };
-          right.append(go, del);
-          el.append(left, right);
+
+          right.append(go, edit, del);
+          main.append(left, right);
+          el.append(main);
+
+          if (editingCueId === c.id && !s.locked) {
+            const form = document.createElement("div");
+            form.className = "cue-edit";
+
+            const titleInput = document.createElement("input");
+            titleInput.type = "text";
+            titleInput.value = c.title;
+            titleInput.placeholder = "Nombre del bloque";
+            titleInput.style.flex = "1";
+            titleInput.style.minWidth = "130px";
+
+            const minInput = document.createElement("input");
+            minInput.type = "number";
+            minInput.min = "0";
+            minInput.max = "999";
+            minInput.value = String(Math.floor((Number(c.sec) || 0) / 60));
+            minInput.style.width = "64px";
+            minInput.title = "Minutos";
+
+            const secInput = document.createElement("input");
+            secInput.type = "number";
+            secInput.min = "0";
+            secInput.max = "59";
+            secInput.value = String(Math.abs(Number(c.sec) || 0) % 60);
+            secInput.style.width = "64px";
+            secInput.title = "Segundos";
+
+            const warnInput = document.createElement("input");
+            warnInput.type = "number";
+            warnInput.min = "5";
+            warnInput.max = "3600";
+            warnInput.value = String(Number(c.warn) || 60);
+            warnInput.style.width = "70px";
+            warnInput.title = "Aviso seg";
+
+            const saveBtn = document.createElement("button");
+            saveBtn.type = "button";
+            saveBtn.className = "primary";
+            saveBtn.textContent = "Guardar";
+            saveBtn.onclick = function () {
+              const nextTitle = titleInput.value.trim() || c.title;
+              const mins = Math.max(0, Math.floor(Number(minInput.value) || 0));
+              const secs = Math.max(0, Math.min(59, Math.floor(Number(secInput.value) || 0)));
+              const totalSec = Math.max(1, mins * 60 + secs);
+              const nextWarn = Math.max(5, Math.floor(Number(warnInput.value) || 60));
+
+              c.title = nextTitle;
+              c.sec = totalSec;
+              c.warn = nextWarn;
+
+              if (i === s.idx) {
+                s.remaining = totalSec;
+                s.running = false;
+                alarmTriggeredForCue = false;
+                stopAlarm();
+              }
+              editingCueId = null;
+              sync(true);
+            };
+
+            const cancelBtn = document.createElement("button");
+            cancelBtn.type = "button";
+            cancelBtn.textContent = "Cancelar";
+            cancelBtn.onclick = function () {
+              editingCueId = null;
+              render();
+            };
+
+            form.append(titleInput, minInput, secInput, warnInput, saveBtn, cancelBtn);
+            el.append(form);
+          }
+
           list.appendChild(el);
         });
       }
+
+      setInterval(updateWallClock, 500);
 
       setInterval(function () {
         if (!s.running) return;
@@ -341,8 +844,24 @@
         const prev = s.lastTick || now;
         s.remaining -= (now - prev) / 1000;
         s.lastTick = now;
+
+        if (!isStageView && s.remaining <= 0 && !alarmTriggeredForCue) {
+          alarmTriggeredForCue = true;
+          playFinishAlarm(false);
+        }
+
         render();
-        broadcast({ remaining: s.remaining, idx: s.idx, blackout: s.blackout, message: s.message, running: true, clockScale: s.clockScale });
+        broadcast({
+          remaining: s.remaining,
+          idx: s.idx,
+          blackout: s.blackout,
+          message: s.message,
+          running: true,
+          clockScale: s.clockScale,
+          hourFormat: s.hourFormat,
+          alarmMuted: s.alarmMuted,
+          alarmVolume: s.alarmVolume
+        });
       }, 100);
 
       if (ch) {
@@ -358,7 +877,10 @@
           if (typeof d.remaining === "number") s.remaining = d.remaining;
           if (typeof d.message === "string") s.message = d.message;
           if (typeof d.blackout === "boolean") s.blackout = d.blackout;
-          if (typeof d.clockScale === "number") s.clockScale = d.clockScale;
+          if (typeof d.clockScale === "number") s.clockScale = Math.min(26, Math.max(6, d.clockScale));
+          if (d.hourFormat === "12" || d.hourFormat === "24") s.hourFormat = d.hourFormat;
+          if (typeof d.alarmMuted === "boolean") s.alarmMuted = d.alarmMuted;
+          if (typeof d.alarmVolume === "number") s.alarmVolume = Math.min(1, Math.max(0, d.alarmVolume));
           s.running = Boolean(d.running);
           s.lastTick = Date.now();
           render();
@@ -369,16 +891,51 @@
         if (e.key === STAGE_LOGO_KEY && isStageView) applyLogo();
       });
 
-      function togglePlay() { if (s.locked) return; s.running = !s.running; s.lastTick = Date.now(); sync(true); }
-      function prevCue() { if (!s.locked && s.idx > 0) loadCue(s.idx - 1); }
-      function nextCue() { if (!s.locked && s.idx + 1 < s.cues.length) loadCue(s.idx + 1); }
-      function toggleBo() { if (s.locked) return; s.blackout = !s.blackout; sync(true); }
-      function toggleLock() { s.locked = !s.locked; render(); }
+      function togglePlay() {
+        if (s.locked || isViewerRole) return;
+        ensureAudio();
+        s.running = !s.running;
+        s.lastTick = Date.now();
+        sync(true);
+      }
+      function prevCue() { if (!s.locked && !isViewerRole && s.idx > 0) loadCue(s.idx - 1); }
+      function nextCue() { if (!s.locked && !isViewerRole && s.idx + 1 < s.cues.length) loadCue(s.idx + 1); }
+      function resetActiveCue() { if (!s.locked && !isViewerRole) loadCue(s.idx); }
+      function toggleBo() { if (s.locked || isViewerRole) return; s.blackout = !s.blackout; sync(true); }
+      function toggleLock() {
+        if (isViewerRole) return;
+        s.locked = !s.locked;
+        if (s.locked) editingCueId = null;
+        render();
+      }
+
+      $("joinRoomBtn").onclick = function () {
+        const clean = sanitizeRoom($("roomInput").value);
+        if (!clean) return;
+        setUrlRoom(clean);
+        attachRoom(clean);
+        publishRoomState();
+      };
+
+      $("leaveRoomBtn").onclick = function () {
+        setUrlRoom("");
+        attachRoom("");
+      };
+
+      $("copyViewerBtn").onclick = function () {
+        if (!activeRoom) {
+          $("roomCopyHint").textContent = "Primero conecta una sala";
+          return;
+        }
+        const link = location.origin + location.pathname + "?sala=" + encodeURIComponent(activeRoom) + "&role=viewer";
+        navigator.clipboard?.writeText(link).catch(function () {});
+        $("roomCopyHint").textContent = "Copiado: solo lectura";
+      };
 
       $("playBtn").onclick = togglePlay;
       $("prevBtn").onclick = prevCue;
       $("nextBtn").onclick = nextCue;
-      $("resetBtn").onclick = function () { if (!s.locked) loadCue(s.idx); };
+      $("resetBtn").onclick = resetActiveCue;
       $("p10").onclick = function () { adjustActiveCue(STEP_SECONDS); };
       $("m10").onclick = function () { adjustActiveCue(-STEP_SECONDS); };
       $("adjAdd").onclick = function () { adjustActiveCue(readManualDelta()); };
@@ -386,17 +943,72 @@
       $("boBtn").onclick = toggleBo;
       $("lockBtn").onclick = toggleLock;
 
-      $("clockScale").oninput = function () {
-        s.clockScale = Math.min(22, Math.max(6, Number($("clockScale").value) || 13));
+      $("muteBtn").onclick = function () {
+        ensureAudio();
+        s.alarmMuted = !s.alarmMuted;
+        if (s.alarmMuted) stopAlarm();
         sync(true);
       };
 
-      $("sendMsg").onclick = function () { if (!s.locked) { s.message = $("msgInput").value.trim() || "Atención tarima"; sync(true); } };
-      $("clearMsg").onclick = function () { if (!s.locked) { s.message = ""; $("msgInput").value = ""; sync(true); } };
-      $("popStage").onclick = function () { window.open(location.pathname + "?view=stage", "TruenoStageDisplay", "noopener"); };
+      $("alarmVol").oninput = function () {
+        ensureAudio();
+        s.alarmVolume = Math.min(1, Math.max(0, (Number($("alarmVol").value) || 0) / 100));
+        sync(true);
+      };
+
+      $("testAlarmBtn").onclick = function () { playFinishAlarm(true); };
+      $("stopAlarmBtn").onclick = function () { stopAlarm(); };
+
+      $("alarmFile").onchange = function (e) {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        if (f.size > MAX_CUSTOM_ALARM_BYTES) {
+          alert("El archivo supera los 2 MB recomendados para guardar en el navegador. Usa un clip corto.");
+          e.target.value = "";
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = function () {
+          try {
+            localStorage.setItem(ALARM_AUDIO_KEY, String(reader.result));
+            localStorage.setItem(ALARM_NAME_KEY, f.name);
+          } catch (err) {
+            alert("No se pudo guardar el audio en el navegador.");
+          }
+          e.target.value = "";
+          applyAlarmUI();
+        };
+        reader.readAsDataURL(f);
+      };
+
+      $("clearAlarmBtn").onclick = function () {
+        stopAlarm();
+        try {
+          localStorage.removeItem(ALARM_AUDIO_KEY);
+          localStorage.removeItem(ALARM_NAME_KEY);
+        } catch (err) {}
+        applyAlarmUI();
+      };
+
+      $("clockScale").oninput = function () {
+        s.clockScale = Math.min(26, Math.max(6, Number($("clockScale").value) || 13));
+        sync(true);
+      };
+
+      $("hourFormat").onchange = function () {
+        s.hourFormat = $("hourFormat").value === "12" ? "12" : "24";
+        sync(true);
+      };
+
+      $("sendMsg").onclick = function () { if (!s.locked && !isViewerRole) { s.message = $("msgInput").value.trim() || "Atención tarima"; sync(true); } };
+      $("clearMsg").onclick = function () { if (!s.locked && !isViewerRole) { s.message = ""; $("msgInput").value = ""; sync(true); } };
+      $("popStage").onclick = function () {
+        const query = activeRoom ? ("?view=stage&sala=" + encodeURIComponent(activeRoom)) : "?view=stage";
+        window.open(location.pathname + query, "TruenoStageDisplay", "noopener");
+      };
 
       $("addCue").onclick = function () {
-        if (s.locked) return;
+        if (s.locked || isViewerRole) return;
         const title = $("newTitle").value.trim() || ("Bloque " + (s.cues.length + 1));
         const sec = Math.max(10, (Number($("newMin").value) || 5) * 60);
         const warn = Math.max(5, Number($("newWarn").value) || 60);
@@ -424,44 +1036,54 @@
         broadcast({ type: "stage_logo" });
       };
 
-      $("exportJson").onclick = function () {
-        const blob = new Blob([JSON.stringify(s.cues, null, 2)], { type: "application/json" });
-        const a = document.createElement("a");
-        a.href = URL.createObjectURL(blob);
-        a.download = "escaleta-timer.json";
-        a.click();
-      };
-
-      $("importFile").onchange = async function (e) {
-        const f = e.target.files && e.target.files[0];
-        if (!f) return;
-        try {
-          const data = JSON.parse(await f.text());
-          if (Array.isArray(data) && data.length) { s.cues = data; loadCue(0); }
-        } catch (err) {}
-      };
-
       $("resetStorage").onclick = function () {
-        try { localStorage.removeItem(KEY); localStorage.removeItem(STAGE_LOGO_KEY); } catch (err) {}
-        s.locked = false; s.running = false; s.blackout = false; s.clockScale = 13;
+        if (isViewerRole) return;
+        stopAlarm();
+        try {
+          localStorage.removeItem(KEY);
+          localStorage.removeItem(STAGE_LOGO_KEY);
+          localStorage.removeItem(ALARM_AUDIO_KEY);
+          localStorage.removeItem(ALARM_NAME_KEY);
+        } catch (err) {}
+        editingCueId = null;
+        alarmTriggeredForCue = false;
+        s.locked = false; s.running = false; s.blackout = false; s.clockScale = 13; s.hourFormat = "24";
+        s.alarmMuted = false; s.alarmVolume = 0.8;
         s.cues = defaultCues.map(function (x) { return { id: x.id, title: x.title, sec: x.sec, warn: x.warn }; });
         s.idx = 0; s.remaining = s.cues[0].sec; s.message = "Listo para tarima";
         applyLogo();
         broadcast({ type: "stage_logo" });
-        render();
+        sync(true);
       };
 
       window.addEventListener("keydown", function (e) {
-        if (["INPUT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+        if (isViewerRole) return;
+        if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
         if (e.code === "Space") { e.preventDefault(); togglePlay(); }
         if (e.key.toLowerCase() === "p") prevCue();
         if (e.key.toLowerCase() === "n") nextCue();
+        if (e.key.toLowerCase() === "r") resetActiveCue();
+        if (e.key === "ArrowUp") {
+          if (s.running && !s.locked) { e.preventDefault(); adjustActiveCue(1); }
+        }
+        if (e.key === "ArrowDown") {
+          if (s.running && !s.locked) { e.preventDefault(); adjustActiveCue(-1); }
+        }
         if (e.key.toLowerCase() === "b") toggleBo();
         if (e.key.toLowerCase() === "l") toggleLock();
       });
 
+      if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+        window.addEventListener("load", function () {
+          navigator.serviceWorker.register("./sw.js").catch(function () {});
+        });
+      }
+
+      updateWallClock();
+      applyWatermark();
       applyLogo();
       render();
+      if (activeRoom) attachRoom(activeRoom);
     })();
   </script>
 </body>
