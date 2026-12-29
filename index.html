@@ -41,6 +41,12 @@
     .clock { font-size:clamp(3.2rem,5.5vw,5.5rem); font-weight:900; font-variant-numeric:tabular-nums; line-height:1; margin:12px 0; }
     .ok { color:var(--fg); } .warn { color:var(--warn); } .over { color:var(--over); animation:pulse 1s infinite; }
     @keyframes pulse { 50%{ opacity:.45; } }
+    @keyframes alertFlash {
+      0%, 100% { box-shadow:inset 0 0 0 0 rgba(250,204,21,0); }
+      25%, 75% { box-shadow:inset 0 0 0 14px rgba(250,204,21,.95); }
+      50% { box-shadow:inset 0 0 0 14px rgba(239,68,68,.95); }
+    }
+    body.alert-flash { animation:alertFlash .75s ease-in-out 4; }
     .msg-banner { min-height:48px; padding:10px 16px; border-radius:10px; background:#1c222d; border:1px solid var(--line); font-size:1.3rem; font-weight:700; color:var(--acc); display:flex; align-items:center; }
     .bar { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; align-items:center; }
     button,input,select { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:.95rem; }
@@ -51,6 +57,8 @@
     button.danger { border-color:#7f1d1d; color:#fca5a5; }
     button.unlock-alert { background:#ef4444; color:#fff; border-color:#ef4444; }
     button.muted-active { border-color:var(--warn); color:var(--acc); }
+    .viewer-alerts { display:none; gap:10px; flex-wrap:wrap; justify-content:center; margin-top:12px; }
+    body.viewer-mode .viewer-alerts { display:flex; }
     .side { padding:20px; display:flex; flex-direction:column; gap:14px; }
     .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
     .room-box { display:flex; flex-direction:column; gap:8px; padding:12px; border-radius:10px; background:var(--panel); border:1px solid var(--line); }
@@ -167,6 +175,11 @@
 
       <div id="msgBanner" class="msg-banner">Listo para tarima</div>
 
+      <div class="viewer-alerts">
+        <button id="viewerSoundBtn" type="button" class="primary">Activar sonido / alertas</button>
+        <button id="viewerStopBtn" type="button" class="danger">Detener alerta</button>
+      </div>
+
       <div class="ctrl-only">
         <div class="bar">
           <button id="playBtn" type="button" class="primary">Iniciar (Space)</button>
@@ -264,7 +277,7 @@
       const ALARM_REPEAT_COUNT = 4;
       const MAX_CUSTOM_ALARM_BYTES = 2 * 1024 * 1024;
 
-      const KEY = "trueno_stage_timer_pro_v16";
+      const KEY = "trueno_stage_timer_pro_v17";
       const STAGE_LOGO_KEY = "trueno_stage_timer_stage_logo_v1";
       const ALARM_AUDIO_KEY = "trueno_stage_timer_custom_alarm_v1";
       const ALARM_NAME_KEY = "trueno_stage_timer_custom_alarm_name_v1";
@@ -332,6 +345,7 @@
 
       let editingCueId = null;
       let alarmTriggeredForCue = false;
+      let viewerAudioUnlocked = false;
       let audioCtx = null;
       let alarmTimers = [];
       let activeOscillators = [];
@@ -378,6 +392,7 @@
             customAudioEl.currentTime = 0;
           } catch (err) {}
         }
+        document.body.classList.remove("alert-flash");
       }
 
       function ensureAudio() {
@@ -386,6 +401,20 @@
         if (!audioCtx) audioCtx = new Ctx();
         if (audioCtx.state === "suspended") audioCtx.resume().catch(function () {});
         return audioCtx;
+      }
+
+      function triggerVibration(pattern) {
+        if (s.alarmMuted) return;
+        try {
+          if ("vibrate" in navigator) navigator.vibrate(pattern || [300, 150, 300, 150, 500]);
+        } catch (err) {}
+      }
+
+      function triggerVisualAlert() {
+        document.body.classList.remove("alert-flash");
+        void document.body.offsetWidth;
+        document.body.classList.add("alert-flash");
+        setTimeout(function () { document.body.classList.remove("alert-flash"); }, 3200);
       }
 
       function playSynthBurst(gainLevel) {
@@ -430,6 +459,9 @@
         if (gainLevel <= 0) return;
 
         stopAlarm();
+        triggerVibration([300, 150, 300, 150, 500]);
+        triggerVisualAlert();
+
         const custom = getCustomAlarm();
         const burstIntervalMs = 1350;
 
@@ -468,6 +500,7 @@
         const statusEl = $("roomStatus");
         const inputEl = $("roomInput");
         const hintEl = $("roomCopyHint");
+        const viewerBtn = $("viewerSoundBtn");
         if (inputEl && document.activeElement !== inputEl) inputEl.value = activeRoom;
         if (statusEl) {
           if (activeRoom) {
@@ -478,6 +511,21 @@
         }
         if (hintEl) {
           hintEl.textContent = activeRoom ? ("Enlace listo: ?sala=" + activeRoom) : "Sin sala activa";
+        }
+        if (viewerBtn) {
+          if (s.alarmMuted) {
+            viewerBtn.textContent = "Alertas SILENCIADAS (toca para activar)";
+            viewerBtn.classList.add("muted-active");
+            viewerBtn.classList.remove("primary");
+          } else if (viewerAudioUnlocked) {
+            viewerBtn.textContent = "Sonido y vibración ACTIVOS";
+            viewerBtn.classList.remove("muted-active");
+            viewerBtn.classList.remove("primary");
+          } else {
+            viewerBtn.textContent = "Activar sonido / alertas";
+            viewerBtn.classList.add("primary");
+            viewerBtn.classList.remove("muted-active");
+          }
         }
       }
 
@@ -845,7 +893,7 @@
         s.remaining -= (now - prev) / 1000;
         s.lastTick = now;
 
-        if (!isStageView && s.remaining <= 0 && !alarmTriggeredForCue) {
+        if ((!isStageView || isViewerRole) && s.remaining <= 0 && !alarmTriggeredForCue) {
           alarmTriggeredForCue = true;
           playFinishAlarm(false);
         }
@@ -908,6 +956,24 @@
         if (s.locked) editingCueId = null;
         render();
       }
+
+      $("viewerSoundBtn").onclick = function () {
+        ensureAudio();
+        if (s.alarmMuted) {
+          s.alarmMuted = false;
+          viewerAudioUnlocked = true;
+          saveState();
+          render();
+          return;
+        }
+        viewerAudioUnlocked = true;
+        playFinishAlarm(true);
+        updateRoomUI();
+      };
+
+      $("viewerStopBtn").onclick = function () {
+        stopAlarm();
+      };
 
       $("joinRoomBtn").onclick = function () {
         const clean = sanitizeRoom($("roomInput").value);
