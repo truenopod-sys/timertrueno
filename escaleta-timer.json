@@ -1,20 +1,9 @@
-[
-  {
-    "id": "1",
-    "title": "Apertura / Presentación",
-    "sec": 300,
-    "warn": 60
-  },
-  {
-    "id": "2",
-    "title": "Bloque Principal",
-    "sec": 1800,
-    "warn": 180
-  },
-  {
-    "id": "3",
-    "title": "Cierre / Avisos",
-    "sec": 180,
-    "warn": 45
-  }
-]
+{
+  "version": 1,
+  "brand": "Trueno Project",
+  "cues": [
+    { "id": "1", "title": "Apertura / Presentación", "sec": 300, "warn": 60 },
+    { "id": "2", "title": "Bloque Principal", "sec": 1800, "warn": 180 },
+    { "id": "3", "title": "Cierre / Avisos", "sec": 180, "warn": 45 }
+  ]
+}
