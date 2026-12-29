@@ -233,9 +233,10 @@
           <button id="leaveRoomBtn" type="button">Salir</button>
         </div>
         <div class="row">
-          <button id="copyViewerBtn" type="button">Copiar enlace equipo (solo lectura)</button>
-          <span id="roomCopyHint" class="muted">Sin sala activa</span>
+          <button id="copyViewerBtn" type="button">Copiar enlace equipo</button>
+          <button id="deleteRoomCloudBtn" type="button" class="danger" title="Elimina definitivamente la sala activa de Firebase">Cerrar y borrar sala</button>
         </div>
+        <span id="roomCopyHint" class="muted">Sin sala activa</span>
       </div>
 
       <div class="row">
@@ -268,7 +269,7 @@
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
-    import { getDatabase, ref, set, onValue, off } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js";
+    import { getDatabase, ref, set, get, remove, onValue, off } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js";
 
     (function () {
       const DEFAULT_LOGO_FILE = "./logo-trueno.jpeg";
@@ -277,7 +278,7 @@
       const ALARM_REPEAT_COUNT = 4;
       const MAX_CUSTOM_ALARM_BYTES = 2 * 1024 * 1024;
 
-      const KEY = "trueno_stage_timer_pro_v17";
+      const KEY_BASE = "trueno_stage_timer_pro_v19";
       const STAGE_LOGO_KEY = "trueno_stage_timer_stage_logo_v1";
       const ALARM_AUDIO_KEY = "trueno_stage_timer_custom_alarm_v1";
       const ALARM_NAME_KEY = "trueno_stage_timer_custom_alarm_name_v1";
@@ -310,6 +311,7 @@
       let activeRoom = sanitizeRoom(params.get("sala") || "");
       let roomRef = null;
       let roomListener = null;
+      let roomSessionSeq = 0;
       let applyingRemote = false;
 
       if (isStageView) document.body.classList.add("stage-only");
@@ -320,6 +322,21 @@
           .toUpperCase()
           .replace(/[^A-Z0-9_-]/g, "")
           .slice(0, 32);
+      }
+
+      function roomChannelScope() {
+        return activeRoom ? ("ROOM:" + activeRoom) : "LOCAL";
+      }
+
+      function roomStorageKey(roomId) {
+        const clean = sanitizeRoom(roomId);
+        return KEY_BASE + "_" + (clean || "LOCAL");
+      }
+
+      function clearRoomLocalCache(roomId) {
+        try {
+          localStorage.removeItem(roomStorageKey(roomId));
+        } catch (err) {}
       }
 
       const defaultCues = [
@@ -340,31 +357,50 @@
         clockScale: 13,
         hourFormat: "24",
         alarmMuted: false,
-        alarmVolume: 0.8
+        alarmVolume: 0.8,
+        alarmToken: 0
       };
 
       let editingCueId = null;
       let alarmTriggeredForCue = false;
+      let lastSeenAlarmToken = 0;
       let viewerAudioUnlocked = false;
       let audioCtx = null;
       let alarmTimers = [];
       let activeOscillators = [];
       let customAudioEl = null;
 
-      try {
-        const saved = JSON.parse(localStorage.getItem(KEY) || "null");
-        if (saved && Array.isArray(saved.cues) && saved.cues.length) {
-          s.cues = saved.cues;
-          s.idx = Math.min(Math.max(0, Number(saved.idx) || 0), s.cues.length - 1);
-          s.remaining = typeof saved.remaining === "number" ? saved.remaining : s.cues[s.idx].sec;
-          s.message = typeof saved.message === "string" ? saved.message : "Listo para tarima";
-          s.blackout = Boolean(saved.blackout);
-          if (typeof saved.clockScale === "number") s.clockScale = Math.min(26, Math.max(6, saved.clockScale));
-          if (saved.hourFormat === "12" || saved.hourFormat === "24") s.hourFormat = saved.hourFormat;
-          if (typeof saved.alarmMuted === "boolean") s.alarmMuted = saved.alarmMuted;
-          if (typeof saved.alarmVolume === "number") s.alarmVolume = Math.min(1, Math.max(0, saved.alarmVolume));
-        }
-      } catch (err) {}
+      function loadStateForRoom(roomId) {
+        s.cues = defaultCues.map(function (x) { return { id: x.id, title: x.title, sec: x.sec, warn: x.warn }; });
+        s.idx = 0;
+        s.remaining = s.cues[0].sec;
+        s.running = false;
+        s.lastTick = null;
+        s.message = "Listo para tarima";
+        s.blackout = false;
+        s.alarmToken = 0;
+        lastSeenAlarmToken = 0;
+        try {
+          const saved = JSON.parse(localStorage.getItem(roomStorageKey(roomId)) || "null");
+          if (saved && Array.isArray(saved.cues) && saved.cues.length) {
+            s.cues = saved.cues;
+            s.idx = Math.min(Math.max(0, Number(saved.idx) || 0), s.cues.length - 1);
+            s.remaining = typeof saved.remaining === "number" ? saved.remaining : s.cues[s.idx].sec;
+            s.message = typeof saved.message === "string" ? saved.message : "Listo para tarima";
+            s.blackout = Boolean(saved.blackout);
+            if (typeof saved.clockScale === "number") s.clockScale = Math.min(26, Math.max(6, saved.clockScale));
+            if (saved.hourFormat === "12" || saved.hourFormat === "24") s.hourFormat = saved.hourFormat;
+            if (typeof saved.alarmMuted === "boolean") s.alarmMuted = saved.alarmMuted;
+            if (typeof saved.alarmVolume === "number") s.alarmVolume = Math.min(1, Math.max(0, saved.alarmVolume));
+            if (typeof saved.alarmToken === "number") {
+              s.alarmToken = saved.alarmToken;
+              lastSeenAlarmToken = saved.alarmToken;
+            }
+          }
+        } catch (err) {}
+      }
+
+      loadStateForRoom(activeRoom);
 
       function $(id) { return document.getElementById(id); }
 
@@ -500,8 +536,10 @@
         const statusEl = $("roomStatus");
         const inputEl = $("roomInput");
         const hintEl = $("roomCopyHint");
+        const delCloudBtn = $("deleteRoomCloudBtn");
         const viewerBtn = $("viewerSoundBtn");
         if (inputEl && document.activeElement !== inputEl) inputEl.value = activeRoom;
+        if (delCloudBtn) delCloudBtn.disabled = !activeRoom || isViewerRole;
         if (statusEl) {
           if (activeRoom) {
             statusEl.innerHTML = "Sala: <strong>" + activeRoom + "</strong>" + (isViewerRole ? " · Solo lectura" : " · En vivo");
@@ -510,7 +548,7 @@
           }
         }
         if (hintEl) {
-          hintEl.textContent = activeRoom ? ("Enlace listo: ?sala=" + activeRoom) : "Sin sala activa";
+          hintEl.textContent = activeRoom ? ("Enlace activo: ?sala=" + activeRoom) : "Sin sala activa";
         }
         if (viewerBtn) {
           if (s.alarmMuted) {
@@ -539,6 +577,7 @@
           blackout: s.blackout,
           clockScale: s.clockScale,
           hourFormat: s.hourFormat,
+          alarmToken: s.alarmToken,
           updatedAt: Date.now()
         };
       }
@@ -556,14 +595,33 @@
         roomListener = null;
       }
 
-      function attachRoom(roomId) {
+      function attachRoom(roomId, publishIfEmpty) {
         detachRoom();
+        const seq = ++roomSessionSeq;
         activeRoom = sanitizeRoom(roomId);
+        alarmTriggeredForCue = false;
+        lastSeenAlarmToken = 0;
+        editingCueId = null;
+        loadStateForRoom(activeRoom);
         updateRoomUI();
+        render();
         if (!activeRoom || !db) return;
 
-        roomRef = ref(db, "rooms/" + activeRoom + "/state");
+        const targetRoom = activeRoom;
+        const targetRef = ref(db, "rooms/" + targetRoom + "/state");
+        roomRef = targetRef;
+
+        if (publishIfEmpty && !isViewerRole) {
+          get(targetRef).then(function (snap) {
+            if (seq !== roomSessionSeq || activeRoom !== targetRoom) return;
+            if (!snap.exists()) {
+              publishRoomState();
+            }
+          }).catch(function () {});
+        }
+
         roomListener = function (snap) {
+          if (seq !== roomSessionSeq || activeRoom !== targetRoom) return;
           const d = snap.val();
           if (!d) return;
           applyingRemote = true;
@@ -584,12 +642,19 @@
           if (typeof d.blackout === "boolean") s.blackout = d.blackout;
           if (typeof d.clockScale === "number") s.clockScale = Math.min(26, Math.max(6, d.clockScale));
           if (d.hourFormat === "12" || d.hourFormat === "24") s.hourFormat = d.hourFormat;
+          if (typeof d.alarmToken === "number") {
+            s.alarmToken = d.alarmToken;
+            if (isViewerRole && d.alarmToken > lastSeenAlarmToken) {
+              lastSeenAlarmToken = d.alarmToken;
+              playFinishAlarm(false);
+            }
+          }
           if (!wasRunning && s.remaining > 0) alarmTriggeredForCue = false;
           saveState();
           render();
           applyingRemote = false;
         };
-        onValue(roomRef, roomListener);
+        onValue(targetRef, roomListener);
       }
 
       function setUrlRoom(roomId) {
@@ -667,7 +732,7 @@
 
       function saveState() {
         try {
-          localStorage.setItem(KEY, JSON.stringify({
+          localStorage.setItem(roomStorageKey(activeRoom), JSON.stringify({
             cues: s.cues,
             idx: s.idx,
             remaining: s.remaining,
@@ -677,14 +742,17 @@
             clockScale: s.clockScale,
             hourFormat: s.hourFormat,
             alarmMuted: s.alarmMuted,
-            alarmVolume: s.alarmVolume
+            alarmVolume: s.alarmVolume,
+            alarmToken: s.alarmToken
           }));
         } catch (err) {}
       }
 
       function broadcast(payload) {
         if (!ch) return;
-        try { ch.postMessage(payload); } catch (err) {}
+        try {
+          ch.postMessage(Object.assign({}, payload, { _roomScope: roomChannelScope() }));
+        } catch (err) {}
       }
 
       function sync(doBroadcast) {
@@ -701,7 +769,8 @@
             clockScale: s.clockScale,
             hourFormat: s.hourFormat,
             alarmMuted: s.alarmMuted,
-            alarmVolume: s.alarmVolume
+            alarmVolume: s.alarmVolume,
+            alarmToken: s.alarmToken
           });
           publishRoomState();
         }
@@ -893,9 +962,12 @@
         s.remaining -= (now - prev) / 1000;
         s.lastTick = now;
 
-        if ((!isStageView || isViewerRole) && s.remaining <= 0 && !alarmTriggeredForCue) {
+        if (!isStageView && !isViewerRole && s.remaining <= 0 && !alarmTriggeredForCue) {
           alarmTriggeredForCue = true;
+          s.alarmToken = Date.now();
+          lastSeenAlarmToken = s.alarmToken;
           playFinishAlarm(false);
+          publishRoomState();
         }
 
         render();
@@ -908,7 +980,8 @@
           clockScale: s.clockScale,
           hourFormat: s.hourFormat,
           alarmMuted: s.alarmMuted,
-          alarmVolume: s.alarmVolume
+          alarmVolume: s.alarmVolume,
+          alarmToken: s.alarmToken
         });
       }, 100);
 
@@ -920,6 +993,7 @@
             if (isStageView) applyLogo();
             return;
           }
+          if (d._roomScope !== roomChannelScope()) return;
           if (Array.isArray(d.cues)) s.cues = d.cues;
           if (typeof d.idx === "number") s.idx = d.idx;
           if (typeof d.remaining === "number") s.remaining = d.remaining;
@@ -929,6 +1003,13 @@
           if (d.hourFormat === "12" || d.hourFormat === "24") s.hourFormat = d.hourFormat;
           if (typeof d.alarmMuted === "boolean") s.alarmMuted = d.alarmMuted;
           if (typeof d.alarmVolume === "number") s.alarmVolume = Math.min(1, Math.max(0, d.alarmVolume));
+          if (typeof d.alarmToken === "number") {
+            s.alarmToken = d.alarmToken;
+            if (isViewerRole && d.alarmToken > lastSeenAlarmToken) {
+              lastSeenAlarmToken = d.alarmToken;
+              playFinishAlarm(false);
+            }
+          }
           s.running = Boolean(d.running);
           s.lastTick = Date.now();
           render();
@@ -979,13 +1060,29 @@
         const clean = sanitizeRoom($("roomInput").value);
         if (!clean) return;
         setUrlRoom(clean);
-        attachRoom(clean);
-        publishRoomState();
+        attachRoom(clean, true);
       };
 
       $("leaveRoomBtn").onclick = function () {
         setUrlRoom("");
-        attachRoom("");
+        attachRoom("", false);
+      };
+
+      $("deleteRoomCloudBtn").onclick = function () {
+        if (!activeRoom || isViewerRole || !db) return;
+        const ok = confirm("¿Cerrar y borrar definitivamente la sala \"" + activeRoom + "\" de la nube? Se desconectará a cualquier equipo conectado a esa sala.");
+        if (!ok) return;
+        const roomToDelete = activeRoom;
+        remove(ref(db, "rooms/" + roomToDelete))
+          .then(function () {
+            clearRoomLocalCache(roomToDelete);
+            setUrlRoom("");
+            attachRoom("", false);
+            $("roomCopyHint").textContent = "Sala " + roomToDelete + " eliminada";
+          })
+          .catch(function () {
+            alert("No se pudo borrar la sala en Firebase. Revisa tus reglas o conexión.");
+          });
       };
 
       $("copyViewerBtn").onclick = function () {
@@ -1106,13 +1203,15 @@
         if (isViewerRole) return;
         stopAlarm();
         try {
-          localStorage.removeItem(KEY);
+          clearRoomLocalCache(activeRoom);
           localStorage.removeItem(STAGE_LOGO_KEY);
           localStorage.removeItem(ALARM_AUDIO_KEY);
           localStorage.removeItem(ALARM_NAME_KEY);
         } catch (err) {}
         editingCueId = null;
         alarmTriggeredForCue = false;
+        s.alarmToken = 0;
+        lastSeenAlarmToken = 0;
         s.locked = false; s.running = false; s.blackout = false; s.clockScale = 13; s.hourFormat = "24";
         s.alarmMuted = false; s.alarmVolume = 0.8;
         s.cues = defaultCues.map(function (x) { return { id: x.id, title: x.title, sec: x.sec, warn: x.warn }; });
@@ -1149,7 +1248,7 @@
       applyWatermark();
       applyLogo();
       render();
-      if (activeRoom) attachRoom(activeRoom);
+      if (activeRoom) attachRoom(activeRoom, false);
     })();
   </script>
 </body>
