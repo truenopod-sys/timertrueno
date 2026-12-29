@@ -7,6 +7,7 @@
   "background_color": "#0b0d10",
   "theme_color": "#0b0d10",
   "icons": [
+    { "src": "./solo trueno.png", "sizes": "512x512", "type": "image/png" },
     { "src": "./logo-trueno.jpeg", "sizes": "512x512", "type": "image/jpeg" }
   ]
 }
