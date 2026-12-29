@@ -1,4 +1,4 @@
-const CACHE = "trueno-timer-v10";
+const CACHE = "trueno-timer-v11";
 const FILES = [
   "./",
   "./index.html",
